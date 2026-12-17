@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#d9e4dc" />
+  <title>Ебаные обезьяны</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2064%2064'%3E%3Crect%20width='64'%20height='64'%20rx='15'%20fill='%234c7dfd'/%3E%3Ctext%20x='32'%20y='46'%20font-size='38'%20text-anchor='middle'%3E%F0%9F%90%92%3C/text%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./style.css" />
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three.module.js",
+        "three/addons/": "./vendor/",
+        "cannon-es": "./vendor/cannon-es.js",
+        "trystero/mqtt": "./trystero-mqtt.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="game" aria-label="3D-песочница «Ебаные обезьяны»"></canvas>
+  <div class="vignette" aria-hidden="true"></div>
+
+  <div id="hud" class="hud" aria-live="polite">
+    <header class="top-bar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <span></span><span></span><span></span>
+        </span>
+        <div class="brand-copy">
+          <h1>Ебаные обезьяны</h1>
+          <p>песочница для тулева · без нытья про пинг</p>
+        </div>
+      </div>
+
+      <div class="scoreboard">
+        <div class="score-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5 14.7 9l6.1.9-4.4 4.3 1 6-5.4-2.9-5.4 2.9 1-6-4.4-4.3L9.3 9 12 3.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+        </div>
+        <div class="score-copy">
+          <span class="eyebrow">очки</span>
+          <strong id="scoreValue">0</strong>
+        </div>
+        <div class="score-divider"></div>
+        <div class="score-copy score-copy--small">
+          <span class="eyebrow">болванчики</span>
+          <strong id="dummyCount">0</strong>
+        </div>
+      </div>
+    </header>
+
+    <aside class="mission-card">
+      <span class="mission-dot" aria-hidden="true"></span>
+      <div>
+        <span class="eyebrow">сегодня в программе</span>
+        <p id="missionText">Погуляй по двору, покатайся и пощёлкай болванчиков из АК.</p>
+      </div>
+    </aside>
+
+    <div class="online-stats hidden" id="onlineStats">
+      <div class="online-stat">
+        <span class="eyebrow">здоровье</span>
+        <strong id="onlineHp">100</strong>
+      </div>
+      <div class="online-stat-divider"></div>
+      <div class="online-stat">
+        <span class="eyebrow">фраги</span>
+        <strong id="onlineFrags">0</strong>
+      </div>
+      <div class="online-stat-divider"></div>
+      <div class="online-stat">
+        <span class="eyebrow">режим</span>
+        <strong class="online-mode" id="onlineMode">FFA</strong>
+      </div>
+    </div>
+
+    <div class="room-panel hidden" id="roomPanel">
+      <div class="room-copy">
+        <span class="eyebrow">код комнаты</span>
+        <strong id="roomCodeValue">-----</strong>
+      </div>
+      <button type="button" class="copy-button" id="copyRoomCode">Скопировать</button>
+      <button type="button" class="copy-button copy-button--link" id="copyRoomLink">Скопировать ссылку</button>
+    </div>
+
+    <div class="weapon-card" id="weaponCard">
+      <div class="weapon-silhouette" aria-hidden="true">
+        <svg viewBox="0 0 120 44" fill="none">
+          <path d="M10 23h54l6-7h25l4 3 10 1v5l-8 2-4 6h-8l-2-6H54l-5 11H36l4-12H10v-3Z" fill="currentColor" opacity=".9"/>
+          <path d="M69 19v-6h15l3 6" stroke="currentColor" stroke-width="3"/>
+          <path d="M52 27h22v8H59l-3 7h-9l5-15Z" fill="currentColor" opacity=".55"/>
+        </svg>
+      </div>
+      <div class="weapon-copy">
+        <span class="eyebrow">в руках</span>
+        <strong id="weaponName">АК-47</strong>
+      </div>
+      <div class="weapon-ammo" id="weaponAmmo"><span>∞</span><small>авто</small></div>
+    </div>
+
+    <div class="car-card" id="carCard" aria-hidden="true">
+      <div class="car-speed">
+        <strong id="speedValue">0</strong>
+        <span>км/ч</span>
+      </div>
+      <div class="car-meta">
+        <span class="eyebrow">Lamborghini · спорткупе</span>
+        <div class="gear-row">
+          <span id="gearValue">P</span>
+          <span class="gear-divider"></span>
+          <span class="car-hint">E — выйти · R — сброс</span>
+        </div>
+      </div>
+      <div class="speed-track" aria-hidden="true"><i id="speedFill"></i></div>
+    </div>
+
+    <div class="reticle" id="reticle" aria-hidden="true">
+      <i class="reticle-line reticle-line--top"></i>
+      <i class="reticle-line reticle-line--right"></i>
+      <i class="reticle-line reticle-line--bottom"></i>
+      <i class="reticle-line reticle-line--left"></i>
+      <i class="reticle-dot"></i>
+    </div>
+
+    <div class="hit-marker" id="hitMarker" aria-hidden="true">
+      <i></i><i></i><i></i><i></i>
+    </div>
+
+    <div class="score-pop" id="scorePop" aria-hidden="true">+100</div>
+
+    <div class="damage-pops" id="damagePops" aria-hidden="true"></div>
+
+    <div class="interaction" id="interaction" aria-hidden="true">
+      <kbd>E</kbd>
+      <span id="interactionText">сесть в машину</span>
+    </div>
+
+    <div class="toast" id="toast" aria-live="assertive"></div>
+
+    <div class="death-banner hidden" id="deathBanner" aria-live="assertive">
+      <span class="eyebrow">вы убиты</span>
+      <strong id="deathKiller">Противник</strong>
+      <span class="death-timer" id="deathTimer">Респавн через 2.5 с</span>
+    </div>
+
+    <div class="scoreboard-panel hidden" id="scoreboardPanel" aria-label="Таблица игроков">
+      <div class="scoreboard-head">
+        <span class="eyebrow" id="scoreboardMode">FFA · Дворик</span>
+        <span class="scoreboard-count" id="scoreboardCount">1 игрок</span>
+      </div>
+      <table class="scoreboard-table">
+        <thead>
+          <tr><th>Игрок</th><th>Фраги</th><th>Смерти</th></tr>
+        </thead>
+        <tbody id="scoreboardBody"></tbody>
+      </table>
+      <p class="scoreboard-hint">Удерживай <kbd>Tab</kbd>, чтобы смотреть таблицу</p>
+    </div>
+
+    <div class="hotbar" id="hotbar" aria-label="Слоты предметов">
+      <button type="button" class="hotbar-slot is-active" data-slot="0" aria-label="Слот 1: АК-47">
+        <span class="hotbar-key">1</span>
+        <span class="hotbar-icon" aria-hidden="true">
+          <svg viewBox="0 0 120 44" fill="none">
+            <path d="M10 23h54l6-7h25l4 3 10 1v5l-8 2-4 6h-8l-2-6H54l-5 11H36l4-12H10v-3Z" fill="currentColor" opacity=".92"/>
+            <path d="M69 19v-6h15l3 6" stroke="currentColor" stroke-width="3"/>
+            <path d="M52 27h22v8H59l-3 7h-9l5-15Z" fill="currentColor" opacity=".55"/>
+          </svg>
+        </span>
+        <span class="hotbar-name">АК-47</span>
+        <span class="hotbar-ammo">∞</span>
+      </button>
+      <button type="button" class="hotbar-slot is-empty" data-slot="1" aria-label="Слот 2: пусто">
+        <span class="hotbar-key">2</span>
+        <span class="hotbar-empty">пусто</span>
+      </button>
+      <button type="button" class="hotbar-slot is-empty" data-slot="2" aria-label="Слот 3: пусто">
+        <span class="hotbar-key">3</span>
+        <span class="hotbar-empty">пусто</span>
+      </button>
+      <button type="button" class="hotbar-slot is-empty" data-slot="3" aria-label="Слот 4: пусто">
+        <span class="hotbar-key">4</span>
+        <span class="hotbar-empty">пусто</span>
+      </button>
+    </div>
+
+    <div class="control-strip" id="controlStrip">
+      <span><kbd>WASD</kbd> движение</span>
+      <span><kbd>SHIFT</kbd> бег</span>
+      <span><kbd>CTRL/C</kbd> присед</span>
+      <span><kbd>SPACE</kbd> прыжок</span>
+      <span><kbd>ЛКМ</kbd> стрельба</span>
+      <span><kbd>1–4</kbd> слоты</span>
+      <span><kbd>E</kbd> машина</span>
+      <span><kbd>ESC</kbd> пауза</span>
+    </div>
+
+    <div class="sound-indicator" id="soundIndicator" title="Звук включён">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path d="M4 10v4h4l5 4V6L8 10H4Z" fill="currentColor"/>
+        <path class="sound-waves" d="M16 9c1.4 1.6 1.4 4.4 0 6M18.8 6.5c3 3 3 8 0 11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        <path class="sound-cross" d="m16.5 9 5 6m0-6-5 6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+      </svg>
+    </div>
+  </div>
+
+  <section id="mainMenu" class="main-menu" aria-label="Главное меню">
+    <div class="menu-layout">
+      <div class="menu-panel menu-panel--actions">
+        <div class="menu-topline">
+          <span class="start-badge"><i></i> песочница онлайн</span>
+          <span class="start-version">v1.2</span>
+        </div>
+        <h2 class="menu-title">Ебаные<br/> <em>обезьяны</em></h2>
+        <p class="menu-lead">Песочница для тулева с кентами: ставь фотки братков на лицо и одежду, зажимай с калаша и не ной про пинг.</p>
+
+        <div class="menu-scroll">
+          <label class="field">
+            <span class="field-label">Ник</span>
+            <input id="nicknameInput" class="text-input" type="text" maxlength="16" placeholder="Игрок" autocomplete="off" spellcheck="false" />
+          </label>
+
+          <button id="trainingButton" class="play-button menu-play" type="button">
+            <span>Играть (Тренировка с ботами)</span>
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12h13m0 0-5-5m5 5-5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+
+          <div class="lobby-block">
+            <div class="lobby-head">
+              <span class="eyebrow">онлайн-лобби · P2P MQTT</span>
+              <span class="lobby-status" id="lobbyStatus" aria-live="polite"></span>
+            </div>
+            <button type="button" class="soft-button lobby-create-toggle" id="openCreateLobby" aria-expanded="false" aria-haspopup="dialog">Создать лобби</button>
+            <div class="lobby-join">
+              <input id="roomCodeInput" class="text-input code-input" type="text" maxlength="5" placeholder="Код комнаты" autocomplete="off" spellcheck="false" />
+              <button type="button" class="soft-button" id="joinLobbyButton">Войти в лобби</button>
+            </div>
+          </div>
+        </div>
+
+        <button type="button" class="menu-settings-button" id="openSettingsFromMenu">Настройки</button>
+      </div>
+
+      <div class="menu-center" aria-hidden="true"></div>
+
+      <div class="menu-panel menu-panel--look">
+        <div class="menu-panel-head">
+          <span class="eyebrow">персонаж</span>
+          <strong>Внешность</strong>
+        </div>
+
+        <div class="menu-section">
+          <div class="look-row">
+            <span class="look-caption">Худи</span>
+            <div class="swatches" id="hoodieSwatches" role="group" aria-label="Цвет худи"></div>
+          </div>
+          <div class="look-row">
+            <span class="look-caption">Штаны</span>
+            <div class="swatches" id="pantsSwatches" role="group" aria-label="Цвет штанов"></div>
+          </div>
+          <div class="look-row">
+            <span class="look-caption">Лицо</span>
+            <div class="face-options" id="faceOptions" role="group" aria-label="Стиль лица"></div>
+          </div>
+          <div class="face-upload-row">
+            <label class="upload-button" for="facePhotoInput">Загрузить фото на лицо</label>
+            <input id="facePhotoInput" class="visually-hidden" type="file" accept="image/*" />
+            <button type="button" class="ghost-button" id="clearPhotoButton" hidden>Убрать фото</button>
+          </div>
+          <div class="face-upload-row">
+            <label class="upload-button upload-button--alt" for="clothesPhotoInput">Загрузить фото на одежду</label>
+            <input id="clothesPhotoInput" class="visually-hidden" type="file" accept="image/*" />
+            <button type="button" class="ghost-button" id="clearClothesPhotoButton" hidden>Убрать фото</button>
+          </div>
+        </div>
+
+        <div class="menu-section">
+          <span class="field-label">Оружие матча</span>
+          <div class="choice-toggle" id="weaponOptions" role="group" aria-label="Оружие матча">
+            <button type="button" class="choice-button is-active" data-weapon="standard">Стандарт (АК-47)</button>
+            <button type="button" class="choice-button" data-weapon="ak47">Только АК-47</button>
+          </div>
+        </div>
+
+        <div class="menu-drag-hint" id="menuDragHint">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3M18 3v4h-4M6 21v-4h4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Потяни мышкой по сцене, чтобы повернуть персонажа</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="overlay" class="overlay hidden" aria-modal="true" role="dialog">
+    <div class="start-panel pause-panel">
+      <div class="start-topline">
+        <span class="start-badge"><i></i> пауза</span>
+        <span class="start-version">v1.2</span>
+      </div>
+      <h2 id="overlayTitle">Пауза<br/><em>во дворе</em></h2>
+      <p class="start-lead" id="overlayLead">Дворик никуда не денется. Болванчики тоже подождут.</p>
+      <div class="pause-actions">
+        <button id="playButton" class="play-button" type="button">
+          <span id="playButtonText">Продолжить игру</span>
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12h13m0 0-5-5m5 5-5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button type="button" class="soft-button" id="pauseSettingsButton">Настройки</button>
+        <button type="button" class="soft-button" id="leaveToMenuButton">В главное меню</button>
+      </div>
+      <p class="start-footnote" id="startFootnote">Нажми «Продолжить», чтобы вернуть мышь. <kbd>ESC</kbd> — снова пауза. <span>Звук — <kbd>M</kbd>.</span></p>
+    </div>
+  </section>
+
+  <div id="settingsModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Настройки">
+    <div class="modal-card">
+      <div class="settings-head">
+        <span class="eyebrow">настройки</span>
+        <span class="settings-status" id="settingsStatus" aria-live="polite"></span>
+        <button type="button" class="modal-close" id="closeSettings" aria-label="Закрыть настройки">×</button>
+      </div>
+      <div class="modal-grid">
+        <div class="modal-col">
+          <div class="setting-row">
+            <label class="setting-label" for="sensRange">
+              Чувствительность мыши
+              <small>как в CS2</small>
+            </label>
+            <div class="sens-control">
+              <input id="sensRange" class="sens-range" type="range" min="0.2" max="8.0" step="0.1" value="2.3" />
+              <input id="sensNumber" class="sens-number" type="text" inputmode="decimal" value="2.3" autocomplete="off" aria-label="Чувствительность мыши" />
+            </div>
+          </div>
+          <div class="setting-row">
+            <span class="setting-label">Формат экрана</span>
+            <div class="aspect-toggle" role="group" aria-label="Формат экрана">
+              <button type="button" class="aspect-button is-active" data-aspect="16:9">16:9</button>
+              <button type="button" class="aspect-button" data-aspect="4:3">4:3 (Растяг)</button>
+            </div>
+          </div>
+          <p class="modal-hint">Сенса работает как в CS2: пиксели движения мыши × значение. Режим 4:3 растягивается на весь экран, сохраняя пропорции кадра.</p>
+        </div>
+
+        <div class="crosshair-block">
+          <div class="crosshair-head">
+            <span class="setting-label">Настройка прицела</span>
+            <div class="crosshair-preview" id="crosshairPreview" aria-hidden="true">
+              <i class="ch-line ch-line--top"></i>
+              <i class="ch-line ch-line--right"></i>
+              <i class="ch-line ch-line--bottom"></i>
+              <i class="ch-line ch-line--left"></i>
+              <i class="ch-dot"></i>
+            </div>
+          </div>
+          <div class="setting-row">
+            <span class="setting-label">Цвет прицела</span>
+            <div class="ch-colors" id="crosshairColors" role="group" aria-label="Цвет прицела"></div>
+          </div>
+          <div class="setting-row">
+            <label class="setting-label" for="chLength">Длина линий</label>
+            <div class="ch-slider">
+              <input id="chLength" class="sens-range" type="range" min="4" max="24" step="1" value="7" />
+              <output id="chLengthValue" for="chLength">7</output>
+            </div>
+          </div>
+          <div class="setting-row">
+            <label class="setting-label" for="chThickness">Толщина</label>
+            <div class="ch-slider">
+              <input id="chThickness" class="sens-range" type="range" min="1" max="6" step="1" value="2" />
+              <output id="chThicknessValue" for="chThickness">2</output>
+            </div>
+          </div>
+          <div class="setting-row">
+            <label class="setting-label" for="chGap">Зазор в центре</label>
+            <div class="ch-slider">
+              <input id="chGap" class="sens-range" type="range" min="0" max="14" step="1" value="3" />
+              <output id="chGapValue" for="chGap">3</output>
+            </div>
+          </div>
+          <div class="setting-row">
+            <label class="setting-label" for="chDot">Точка в центре</label>
+            <label class="switch">
+              <input id="chDot" type="checkbox" checked />
+              <span class="switch-track"><i></i></span>
+            </label>
+          </div>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="settings-save" id="saveSettings">Сохранить</button>
+        <button type="button" class="soft-button" id="closeSettingsButton">Готово</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="lobbyModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Создание лобби">
+    <div class="modal-card lobby-modal-card">
+      <div class="settings-head">
+        <span class="eyebrow">создание лобби</span>
+        <button type="button" class="modal-close" id="closeLobbyModal" aria-label="Закрыть">×</button>
+      </div>
+      <div class="lobby-modal-grid">
+        <div class="lobby-modal-col">
+          <span class="setting-label">Режим игры</span>
+          <div class="mode-toggle" id="lobbyModeToggle" role="group" aria-label="Режим игры">
+            <button type="button" class="mode-button is-active" data-mode="FFA">FFA (Каждый за себя)</button>
+            <button type="button" class="mode-button" data-mode="TDM">Командный бой (TDM)</button>
+          </div>
+          <div class="team-toggle" id="lobbyTeamToggle" hidden>
+            <span class="setting-label">Твоя команда</span>
+            <div class="team-buttons" role="group" aria-label="Команда">
+              <button type="button" class="team-button team-button--blue is-active" data-team="blue">Синие</button>
+              <button type="button" class="team-button team-button--red" data-team="red">Красные</button>
+            </div>
+            <p class="modal-hint">Огонь по своим отключён.</p>
+          </div>
+          <div class="setting-row">
+            <label class="setting-label" for="lobbyMapSelect">Карта</label>
+            <select id="lobbyMapSelect" class="select-input">
+              <option value="Дворик" selected>Дворик</option>
+              <option value="Тихий переулок" disabled>Тихий переулок (скоро)</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <label class="setting-label" for="maxPlayersSelect">Макс. игроков</label>
+            <select id="maxPlayersSelect" class="select-input">
+              <option value="2">2</option>
+              <option value="3">3</option>
+              <option value="4" selected>4</option>
+              <option value="5">5</option>
+              <option value="6">6</option>
+              <option value="7">7</option>
+              <option value="8">8</option>
+            </select>
+          </div>
+        </div>
+        <div class="lobby-modal-col lobby-desc-col">
+          <span class="setting-label">Описание режима</span>
+          <p class="mode-description" id="lobbyModeDescription">Каждый сам за себя. За каждое убийство твоё HP мгновенно восстанавливается до 100.</p>
+          <p class="mode-description mode-description--alt" id="lobbyModeDescriptionTDM" hidden>Две команды: синие против красных. Огонь по своим отключён. Убивай врагов и тащи катку.</p>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="play-button lobby-start" id="startRoomButton">
+          <span>Запустить комнату</span>
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12h13m0 0-5-5m5 5-5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button type="button" class="soft-button" id="cancelLobbyButton">Отмена</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="loading" class="loading" aria-live="polite">
+    <div class="loading-mark"><i></i><i></i><i></i></div>
+    <span>Расставляем скамейки…</span>
+  </div>
+
+  <noscript>
+    <div class="noscript">Для игры нужен включённый JavaScript.</div>
+  </noscript>
+
+  <script type="module" src="./main.js"></script>
+</body>
+</html>
