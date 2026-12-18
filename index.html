@@ -16,8 +16,7 @@
       "imports": {
         "three": "./vendor/three.module.js",
         "three/addons/": "./vendor/",
-        "cannon-es": "./vendor/cannon-es.js",
-        "trystero/mqtt": "./trystero-mqtt.js"
+        "cannon-es": "./vendor/cannon-es.js"
       }
     }
   </script>
@@ -62,30 +61,28 @@
       </div>
     </aside>
 
-    <div class="online-stats hidden" id="onlineStats">
-      <div class="online-stat">
-        <span class="eyebrow">здоровье</span>
-        <strong id="onlineHp">100</strong>
-      </div>
-      <div class="online-stat-divider"></div>
-      <div class="online-stat">
-        <span class="eyebrow">фраги</span>
-        <strong id="onlineFrags">0</strong>
-      </div>
-      <div class="online-stat-divider"></div>
-      <div class="online-stat">
-        <span class="eyebrow">режим</span>
-        <strong class="online-mode" id="onlineMode">FFA</strong>
-      </div>
-    </div>
-
-    <div class="room-panel hidden" id="roomPanel">
-      <div class="room-copy">
-        <span class="eyebrow">код комнаты</span>
+    <div class="hud-corner">
+      <div class="room-panel hidden" id="roomPanel">
+        <span class="room-badge-label">КОМНАТА:</span>
         <strong id="roomCodeValue">-----</strong>
       </div>
-      <button type="button" class="copy-button" id="copyRoomCode">Скопировать</button>
-      <button type="button" class="copy-button copy-button--link" id="copyRoomLink">Скопировать ссылку</button>
+
+      <div class="online-stats hidden" id="onlineStats">
+        <div class="online-stat">
+          <span class="eyebrow">здоровье</span>
+          <strong id="onlineHp">100</strong>
+        </div>
+        <div class="online-stat-divider"></div>
+        <div class="online-stat">
+          <span class="eyebrow">фраги</span>
+          <strong id="onlineFrags">0</strong>
+        </div>
+        <div class="online-stat-divider"></div>
+        <div class="online-stat">
+          <span class="eyebrow">режим</span>
+          <strong class="online-mode" id="onlineMode">FFA</strong>
+        </div>
+      </div>
     </div>
 
     <div class="weapon-card" id="weaponCard">
@@ -214,7 +211,7 @@
       <div class="menu-panel menu-panel--actions">
         <div class="menu-topline">
           <span class="start-badge"><i></i> песочница онлайн</span>
-          <span class="start-version">v1.3</span>
+          <span class="start-version">v1.4</span>
         </div>
         <h2 class="menu-title">Ебаные<br/> <em>обезьяны</em></h2>
         <p class="menu-lead">Песочница для тулева с кентами: ставь фотки братков на лицо и одежду, зажимай с калаша и не ной про пинг.</p>
@@ -232,7 +229,7 @@
 
           <div class="lobby-block">
             <div class="lobby-head">
-              <span class="eyebrow">онлайн-лобби · P2P MQTT</span>
+              <span class="eyebrow">онлайн-лобби · WebSocket</span>
               <span class="lobby-status" id="lobbyStatus" aria-live="polite"></span>
             </div>
             <button type="button" class="soft-button lobby-create-toggle" id="openCreateLobby" aria-expanded="false" aria-haspopup="dialog">Создать лобби</button>
@@ -299,7 +296,7 @@
     <div class="start-panel pause-panel">
       <div class="start-topline">
         <span class="start-badge"><i></i> пауза</span>
-        <span class="start-version">v1.3</span>
+        <span class="start-version">v1.4</span>
       </div>
       <h2 id="overlayTitle">Пауза<br/><em>во дворе</em></h2>
       <p class="start-lead" id="overlayLead">Дворик никуда не денется. Болванчики тоже подождут.</p>

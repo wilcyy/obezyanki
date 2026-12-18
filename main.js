@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { joinRoom, selfId } from 'trystero/mqtt';
+
+// Адрес задеплоенного WebSocket-сервера (Hugging Face Gradio Space, порт 7860 -> wss).
+const WS_SERVER_URL = 'wss://wilcy-obezyanki-ws.hf.space';
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -608,6 +610,7 @@ class UI {
 
   setOnlineMode(active) {
     this.online = active;
+    document.body.classList.toggle('online-mode', Boolean(active));
     if (this.el.onlineStats) this.el.onlineStats.classList.toggle('hidden', !active);
     if (this.el.scoreboardPanel && !active) this.el.scoreboardPanel.classList.add('hidden');
   }
@@ -3169,12 +3172,13 @@ class RemotePlayer {
 }
 
 // ---------------------------------------------------------------------------
-// Trystero MQTT P2P networking: host-authoritative lobby
+// WebSocket relay networking: host-authoritative lobby
 // ---------------------------------------------------------------------------
 //
-// All signaling goes through public MQTT WebSocket brokers (no dedicated
-// server, no VPN), then gameplay traffic flows directly over WebRTC data
-// channels via Trystero. Message flow stays the same as before:
+// All signaling and gameplay packets go through a tiny relay server (server/)
+// that is reachable from RU/BY ISPs without WebRTC/STUN/TURN. The relay only
+// routes JSON frames between peers of the same 5-character room; message flow
+// above the transport stays the same as before:
 //   guest -> host : hello{look}, state{s}, shot{o,e}, hit{target,damage,head},
 //                   respawned{s}
 //   host  -> all  : join{id,look,frags,deaths}, leave{id}, state{id,s},
@@ -3184,34 +3188,22 @@ class RemotePlayer {
 // Scores are kept as a plain map id -> {frags, deaths} on every peer and
 // updated by the broadcast `kill` packet, so the Tab table stays in sync.
 
-const NET_APP_ID = 'ebanye-obezyany-p2p-v1';
-const NET_RELAY_URLS = [
-  'wss://broker.emqx.io:8084/mqtt',
-  'wss://broker.hivemq.com:8884/mqtt',
-  'wss://test.mosquitto.org:8081/mqtt',
-];
-const NET_RTC_CONFIG = {
-  iceServers: [
-    { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:stun.cloudflare.com:3478' },
-    {
-      urls: 'turn:openrelay.metered.ca:80',
-      username: 'openrelayproject',
-      credential: 'openrelayproject',
-    },
-    {
-      urls: 'turn:openrelay.metered.ca:443',
-      username: 'openrelayproject',
-      credential: 'openrelayproject',
-    },
-    {
-      urls: 'turn:openrelay.metered.ca:443?transport=tcp',
-      username: 'openrelayproject',
-      credential: 'openrelayproject',
-    },
-  ],
-};
+// URL relay-сервера: по умолчанию WS_SERVER_URL.
+// Для локального теста можно переопределить через ?ws=ws://127.0.0.1:7860
+// (или ?relay=..., localStorage.setItem('obezyanki_relay_url', '...')).
+const NET_RELAY_URL = (() => {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const fromQuery = params.get('relay') || params.get('ws');
+    if (fromQuery) return fromQuery;
+    const saved = window.localStorage.getItem('obezyanki_relay_url');
+    if (saved) return saved;
+  } catch (error) { /* ignore storage / URL errors */ }
+  if (typeof window !== 'undefined' && window.OBEZYANKI_RELAY_URL) {
+    return window.OBEZYANKI_RELAY_URL;
+  }
+  return WS_SERVER_URL;
+})();
 const NET_JOIN_TIMEOUT_MS = 15000;
 
 const normalizeRoomCode = (raw) => String(raw || '')
@@ -3223,8 +3215,7 @@ const normalizeRoomCode = (raw) => String(raw || '')
 class Net {
   constructor(game) {
     this.game = game;
-    this.room = null;
-    this.sendMsg = null;
+    this.socket = null;
     this.connections = new Set();
     this.remotes = new Map();
     this.scores = new Map();
@@ -3248,8 +3239,8 @@ class Net {
     this.game.ui.setLobbyStatus(text, isError);
   }
 
-  hasWebRtc() {
-    return typeof window !== 'undefined' && typeof window.RTCPeerConnection === 'function';
+  hasWebSocket() {
+    return typeof window !== 'undefined' && typeof window.WebSocket === 'function';
   }
 
   destroyRoom() {
@@ -3257,12 +3248,15 @@ class Net {
       clearTimeout(this.joinTimer);
       this.joinTimer = 0;
     }
-    this.sendMsg = null;
     this.connections.clear();
-    if (this.room) {
-      const room = this.room;
-      this.room = null;
-      try { room.leave(); } catch (error) { /* ignore */ }
+    if (this.socket) {
+      const socket = this.socket;
+      this.socket = null;
+      socket.onopen = null;
+      socket.onmessage = null;
+      socket.onerror = null;
+      socket.onclose = null;
+      try { socket.close(); } catch (error) { /* ignore */ }
     }
     for (const remote of this.remotes.values()) remote.dispose();
     this.remotes.clear();
@@ -3298,44 +3292,167 @@ class Net {
   }
 
   describeError(error) {
-    if (error && error.name === 'NotSupportedError') return 'Браузер не поддерживает WebRTC';
-    return 'Ошибка подключения';
+    if (error && error.name === 'NotSupportedError') return 'Браузер не поддерживает WebSocket';
+    return 'Ошибка подключения к серверу';
   }
 
-  // ---- Trystero transport -------------------------------------------------
+  // ---- WebSocket relay transport -----------------------------------------
 
-  bindRoom(room) {
-    const [sendMsg, getMsg] = room.makeAction('msg');
-    this.sendMsg = sendMsg;
-    getMsg((data, peerId) => {
-      if (this.room !== room) return;
-      if (this.role === 'host') this.handleHostData(peerId, data);
-      else this.handleGuestData(data, peerId);
-    });
-    room.onPeerJoin((peerId) => {
-      if (this.room !== room) return;
-      this.setStatus('Установка P2P-связи…');
-      if (this.role === 'guest') {
-        // Say hello to every peer we meet; the host answers with `welcome`.
-        this.sendTo(peerId, { t: 'hello', look: this.game.look });
+  openSocket(onOpen) {
+    let socket;
+    try {
+      socket = new WebSocket(NET_RELAY_URL);
+    } catch (error) {
+      this.setStatus(this.describeError(error), true);
+      return null;
+    }
+    this.socket = socket;
+    let opened = false;
+
+    socket.onopen = () => {
+      if (this.socket !== socket) return;
+      opened = true;
+      onOpen();
+    };
+
+    socket.onmessage = (event) => {
+      if (this.socket !== socket) return;
+      let message;
+      try {
+        message = JSON.parse(event.data);
+      } catch (error) {
+        return;
       }
-    });
-    room.onPeerLeave((peerId) => {
-      if (this.room !== room) return;
+      if (message && typeof message === 'object') this.handleServerMessage(message);
+    };
+
+    socket.onerror = () => {
+      if (this.socket !== socket) return;
+      if (!opened && this.connecting) {
+        this.connecting = false;
+        this.setStatus('Не удалось подключиться к серверу', true);
+        this.resetState();
+      }
+    };
+
+    socket.onclose = () => {
+      if (this.socket !== socket) return;
+      this.socket = null;
+      const wasConnecting = this.connecting;
+      const wasActive = this.active;
+      const previousRole = this.role;
+      if (wasConnecting) {
+        this.connecting = false;
+        this.setStatus('Не удалось подключиться к серверу', true);
+        this.resetState();
+        return;
+      }
+      if (!wasActive) return;
+      if (previousRole === 'guest') {
+        this.game.ui.showToast('Соединение с сервером потеряно', 2200);
+        this.leave(true);
+        this.setStatus('Соединение с сервером потеряно', true);
+        this.game.returnToMainMenu(true);
+      } else {
+        this.leave(true);
+        this.setStatus('Соединение с сервером потеряно', true);
+        this.game.returnToMainMenu(true);
+      }
+    };
+
+    return socket;
+  }
+
+  sendServer(message) {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return false;
+    try {
+      this.socket.send(JSON.stringify(message));
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  handleServerMessage(message) {
+    const type = message.type;
+    if (type === 'created') {
+      if (this.role !== 'host') return;
+      const code = normalizeRoomCode(message.roomId || this.roomCode);
+      this.roomCode = code;
+      this.localId = message.peerId || '';
+      this.hostId = this.localId;
+      this.connecting = false;
+      this.active = true;
+      this.scores.clear();
+      this.scores.set(this.localId, {
+        frags: 0,
+        deaths: 0,
+        look: this.game.look,
+        host: true,
+        team: this.localTeam,
+      });
+      this.game.ui.showRoom(code);
+      this.setStatus(`Комната создана · в лобби 1/${this.roomConfig.maxPlayers}`);
+      this.startMatch({ bots: false, online: true });
+      return;
+    }
+    if (type === 'joined') {
+      if (this.role !== 'guest') return;
+      this.localId = message.peerId || '';
+      this.roomCode = normalizeRoomCode(message.roomId || this.roomCode);
+      this.markJoined();
+      this.connecting = false;
+      this.setStatus('Установка связи с лобби…');
+      // Broadcast hello: the host answers with `welcome`, other guests ignore it.
+      this.sendRaw({ t: 'hello', look: this.game.look });
+      return;
+    }
+    if (type === 'peer-join') {
+      const peerId = message.peerId;
+      if (!peerId || peerId === this.localId) return;
+      if (this.role === 'guest') this.setStatus('Установка связи с лобби…');
+      return;
+    }
+    if (type === 'peer-leave') {
+      const peerId = message.peerId;
+      if (!peerId || peerId === this.localId) return;
       if (this.role === 'host') {
         this.handleDisconnect(peerId);
       } else if (this.role === 'guest' && peerId === this.hostId) {
         this.handleHostClosed();
       }
-    });
+      return;
+    }
+    if (type === 'msg') {
+      const fromId = message.fromId;
+      if (!fromId || fromId === this.localId) return;
+      const payload = message.payload;
+      if (this.role === 'host') this.handleHostData(fromId, payload);
+      else if (this.role === 'guest') this.handleGuestData(payload, fromId);
+      return;
+    }
+    if (type === 'error') {
+      if (this.role === 'guest' && message.reason === 'not-found') {
+        this.connecting = false;
+        this.setStatus('Комната не найдена — проверь код', true);
+        this.resetState();
+      } else if (message.reason === 'already-exists') {
+        this.connecting = false;
+        this.setStatus('Код комнаты уже занят, попробуй ещё раз', true);
+        this.resetState();
+      } else {
+        this.connecting = false;
+        this.setStatus('Ошибка сервера комнат', true);
+        this.resetState();
+      }
+    }
   }
 
   sendRaw(data, targetId = null) {
-    if (!this.sendMsg) return;
-    try {
-      const result = targetId ? this.sendMsg(data, targetId) : this.sendMsg(data);
-      if (result && typeof result.catch === 'function') result.catch(() => {});
-    } catch (error) { /* ignore */ }
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return;
+    const message = { type: 'msg', payload: data };
+    if (targetId) message.targetId = targetId;
+    this.sendServer(message);
   }
 
   sendTo(peerId, data) {
@@ -3347,8 +3464,8 @@ class Net {
 
   createRoom(config = {}) {
     if (this.connecting || this.active) return;
-    if (!this.hasWebRtc()) {
-      this.setStatus('Браузер не поддерживает WebRTC', true);
+    if (!this.hasWebSocket()) {
+      this.setStatus('Браузер не поддерживает WebSocket', true);
       return;
     }
     this.resetState();
@@ -3361,37 +3478,17 @@ class Net {
     };
     this.localTeam = mode === 'TDM' ? (config.team === 'red' ? 'red' : 'blue') : null;
     this.connecting = true;
-    this.setStatus('Подключение к брокеру…');
+    this.setStatus('Подключение к серверу…');
     const code = this.generateCode();
-    let room;
-    try {
-      room = joinRoom({
-        appId: NET_APP_ID,
-        relayUrls: NET_RELAY_URLS,
-        rtcConfig: NET_RTC_CONFIG,
-      }, code);
-    } catch (error) {
+    this.roomCode = code;
+    const socket = this.openSocket(() => {
+      this.setStatus('Создание комнаты…');
+      this.sendServer({ type: 'create', roomId: code });
+    });
+    if (!socket) {
       this.connecting = false;
-      this.setStatus(this.describeError(error), true);
       return;
     }
-    this.room = room;
-    this.localId = selfId;
-    this.hostId = selfId;
-    this.roomCode = code;
-    this.bindRoom(room);
-    this.connecting = false;
-    this.active = true;
-    this.scores.set(this.localId, {
-      frags: 0,
-      deaths: 0,
-      look: this.game.look,
-      host: true,
-      team: this.localTeam,
-    });
-    this.game.ui.showRoom(code);
-    this.setStatus(`Комната создана · в лобби 1/${this.roomConfig.maxPlayers}`);
-    this.startMatch({ bots: false, online: true });
   }
 
   startMatch() {
@@ -3480,33 +3577,25 @@ class Net {
       this.setStatus('Введи код комнаты', true);
       return;
     }
-    if (!this.hasWebRtc()) {
-      this.setStatus('Браузер не поддерживает WebRTC', true);
+    if (!this.hasWebSocket()) {
+      this.setStatus('Браузер не поддерживает WebSocket', true);
       return;
     }
     this.resetState();
     this.role = 'guest';
     this.roomCode = code;
     this.connecting = true;
-    this.localId = selfId;
-    this.setStatus('Подключение к брокеру…');
-    let room;
-    try {
-      room = joinRoom({
-        appId: NET_APP_ID,
-        relayUrls: NET_RELAY_URLS,
-        rtcConfig: NET_RTC_CONFIG,
-      }, code);
-    } catch (error) {
+    this.setStatus('Подключение к серверу…');
+    const socket = this.openSocket(() => {
+      this.setStatus('Поиск комнаты…');
+      this.sendServer({ type: 'join', roomId: code });
+    });
+    if (!socket) {
       this.connecting = false;
-      this.setStatus(this.describeError(error), true);
       return;
     }
-    this.room = room;
-    this.bindRoom(room);
-    this.setStatus('Поиск комнаты…');
     this.joinTimer = window.setTimeout(() => {
-      if (!this.room || this.role !== 'guest' || this.active) return;
+      if (!this.socket || this.role !== 'guest' || this.active) return;
       this.joinTimer = 0;
       this.connecting = false;
       this.setStatus('Комната не найдена — проверь код', true);
@@ -4707,8 +4796,6 @@ class Game {
     this.startRoomButton = document.querySelector('#startRoomButton');
     this.roomCodeInput = document.querySelector('#roomCodeInput');
     this.joinLobbyButton = document.querySelector('#joinLobbyButton');
-    this.copyRoomCode = document.querySelector('#copyRoomCode');
-    this.copyRoomLink = document.querySelector('#copyRoomLink');
     this.facePhotoInput = document.querySelector('#facePhotoInput');
     this.clearPhotoButton = document.querySelector('#clearPhotoButton');
     this.clothesPhotoInput = document.querySelector('#clothesPhotoInput');
@@ -4889,31 +4976,6 @@ class Game {
       });
       this.roomCodeInput.addEventListener('input', () => {
         this.roomCodeInput.value = normalizeRoomCode(this.roomCodeInput.value);
-      });
-    }
-    if (this.copyRoomCode) {
-      this.copyRoomCode.addEventListener('click', () => {
-        const code = this.net.roomCode || '';
-        if (!code) return;
-        const done = () => this.ui.showToast('Код комнаты скопирован', 1400);
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(code).then(done).catch(() => this.fallbackCopy(code, done));
-        } else {
-          this.fallbackCopy(code, done);
-        }
-      });
-    }
-    if (this.copyRoomLink) {
-      this.copyRoomLink.addEventListener('click', () => {
-        const code = this.net.roomCode || '';
-        if (!code) return;
-        const link = `${location.origin}${location.pathname}?room=${encodeURIComponent(code)}`;
-        const done = () => this.ui.showToast('Ссылка приглашения скопирована', 1600);
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(link).then(done).catch(() => this.fallbackCopy(link, done));
-        } else {
-          this.fallbackCopy(link, done);
-        }
       });
     }
 
