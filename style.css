@@ -1918,6 +1918,58 @@ body.in-online .menu-drag-hint {
   font-size: clamp(40px, 5.4vw, 62px);
 }
 
+.pause-lobby {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: rgba(76, 125, 253, 0.09);
+  border: 1px solid rgba(76, 125, 253, 0.18);
+}
+
+.pause-lobby-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pause-lobby-copy strong {
+  font-size: clamp(22px, 3vw, 30px);
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.pause-lobby-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.pause-lobby-actions .soft-button {
+  padding: 10px 12px;
+  border-radius: 11px;
+  font-size: 10px;
+}
+
+@media (max-width: 520px) {
+  .pause-lobby {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .pause-lobby-actions {
+    width: 100%;
+    margin-left: 0;
+  }
+}
+
 .pause-actions {
   display: flex;
   flex-wrap: wrap;

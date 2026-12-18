@@ -214,7 +214,7 @@
       <div class="menu-panel menu-panel--actions">
         <div class="menu-topline">
           <span class="start-badge"><i></i> песочница онлайн</span>
-          <span class="start-version">v1.2</span>
+          <span class="start-version">v1.3</span>
         </div>
         <h2 class="menu-title">Ебаные<br/> <em>обезьяны</em></h2>
         <p class="menu-lead">Песочница для тулева с кентами: ставь фотки братков на лицо и одежду, зажимай с калаша и не ной про пинг.</p>
@@ -299,10 +299,20 @@
     <div class="start-panel pause-panel">
       <div class="start-topline">
         <span class="start-badge"><i></i> пауза</span>
-        <span class="start-version">v1.2</span>
+        <span class="start-version">v1.3</span>
       </div>
       <h2 id="overlayTitle">Пауза<br/><em>во дворе</em></h2>
       <p class="start-lead" id="overlayLead">Дворик никуда не денется. Болванчики тоже подождут.</p>
+      <div class="pause-lobby hidden" id="pauseLobby">
+        <div class="pause-lobby-copy">
+          <span class="eyebrow">онлайн-лобби · <span id="pauseLobbyRole">хост</span></span>
+          <strong id="pauseRoomCode">-----</strong>
+        </div>
+        <div class="pause-lobby-actions">
+          <button type="button" class="soft-button" id="pauseCopyLink">Скопировать ссылку</button>
+          <button type="button" class="soft-button" id="pauseCopyCode">Скопировать код</button>
+        </div>
+      </div>
       <div class="pause-actions">
         <button id="playButton" class="play-button" type="button">
           <span id="playButtonText">Продолжить игру</span>
@@ -341,7 +351,14 @@
               <button type="button" class="aspect-button" data-aspect="4:3">4:3 (Растяг)</button>
             </div>
           </div>
-          <p class="modal-hint">Сенса работает как в CS2: пиксели движения мыши × значение. Режим 4:3 растягивается на весь экран, сохраняя пропорции кадра.</p>
+          <div class="setting-row">
+            <span class="setting-label">Режим приседа <small>Ctrl / C</small></span>
+            <div class="aspect-toggle" id="crouchModeToggle" role="group" aria-label="Режим приседа">
+              <button type="button" class="aspect-button is-active" data-crouch-mode="hold">Удержание</button>
+              <button type="button" class="aspect-button" data-crouch-mode="toggle">Клик</button>
+            </div>
+          </div>
+          <p class="modal-hint">Сенса работает как в CS2: пиксели движения мыши × значение. Режим 4:3 растягивается на весь экран, сохраняя пропорции кадра. Присед: удержание клавиши или переключение по клику (прыжок автоматически встаёт).</p>
         </div>
 
         <div class="crosshair-block">

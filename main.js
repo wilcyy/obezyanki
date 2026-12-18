@@ -1327,20 +1327,20 @@ function applyFighterLook(rig, look) {
   rig.materials.pants.color.set(pants.color);
   rig.materials.pantsShade.color.set(shadeColor(pants.color, -0.06));
 
-  // Outfit photo printed on the chest of the hoodie.
+  // Outfit photo wraps the whole hoodie: the torso mesh and both sleeve
+  // segments share `materials.top`, so the image stretches over the front,
+  // back, sides, top and the sleeves/shoulders in one pass.
   const outfitTexture = look.outfit ? getPhotoTexture(look.outfit) : null;
-  if (rig.outfitPlate) {
-    if (outfitTexture) {
-      rig.materials.outfit.map = outfitTexture;
-      rig.materials.outfit.color.set('#ffffff');
-      rig.materials.outfit.needsUpdate = true;
-      rig.outfitPlate.visible = true;
-    } else {
-      rig.materials.outfit.map = null;
-      rig.materials.outfit.needsUpdate = true;
-      rig.outfitPlate.visible = false;
-    }
+  if (outfitTexture) {
+    rig.materials.top.map = outfitTexture;
+    rig.materials.top.color.set('#ffffff');
+  } else {
+    rig.materials.top.map = null;
+    rig.materials.top.color.set(hoodie.color);
   }
+  rig.materials.top.needsUpdate = true;
+  // The old flat chest plate is no longer used; the full-body wrap replaces it.
+  if (rig.outfitPlate) rig.outfitPlate.visible = false;
 
   const face = rig.face;
   const style = look.face || 'classic';
@@ -1408,6 +1408,7 @@ const CROSSHAIR_COLORS = [
 ];
 
 const DEFAULT_CROSSHAIR = { color: 'white', length: 7, thickness: 2, gap: 3, dot: true };
+const DEFAULT_CROUCH_MODE = 'hold';
 
 function sanitizeCrosshair(raw) {
   const source = raw && typeof raw === 'object' ? raw : {};
@@ -3186,6 +3187,7 @@ class RemotePlayer {
 const NET_APP_ID = 'ebanye-obezyany-p2p-v1';
 const NET_RELAY_URLS = [
   'wss://broker.emqx.io:8084/mqtt',
+  'wss://broker.hivemq.com:8884/mqtt',
   'wss://test.mosquitto.org:8081/mqtt',
 ];
 const NET_RTC_CONFIG = {
@@ -3193,6 +3195,21 @@ const NET_RTC_CONFIG = {
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
     { urls: 'stun:stun.cloudflare.com:3478' },
+    {
+      urls: 'turn:openrelay.metered.ca:80',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
+    {
+      urls: 'turn:openrelay.metered.ca:443',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
+    {
+      urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
   ],
 };
 const NET_JOIN_TIMEOUT_MS = 15000;
@@ -3297,6 +3314,7 @@ class Net {
     });
     room.onPeerJoin((peerId) => {
       if (this.room !== room) return;
+      this.setStatus('Установка P2P-связи…');
       if (this.role === 'guest') {
         // Say hello to every peer we meet; the host answers with `welcome`.
         this.sendTo(peerId, { t: 'hello', look: this.game.look });
@@ -3343,7 +3361,7 @@ class Net {
     };
     this.localTeam = mode === 'TDM' ? (config.team === 'red' ? 'red' : 'blue') : null;
     this.connecting = true;
-    this.setStatus('Создаём комнату…');
+    this.setStatus('Подключение к брокеру…');
     const code = this.generateCode();
     let room;
     try {
@@ -3372,7 +3390,7 @@ class Net {
       team: this.localTeam,
     });
     this.game.ui.showRoom(code);
-    this.setStatus(`В лобби: 1/${this.roomConfig.maxPlayers}`);
+    this.setStatus(`Комната создана · в лобби 1/${this.roomConfig.maxPlayers}`);
     this.startMatch({ bots: false, online: true });
   }
 
@@ -3471,7 +3489,7 @@ class Net {
     this.roomCode = code;
     this.connecting = true;
     this.localId = selfId;
-    this.setStatus('Подключаемся…');
+    this.setStatus('Подключение к брокеру…');
     let room;
     try {
       room = joinRoom({
@@ -3486,6 +3504,7 @@ class Net {
     }
     this.room = room;
     this.bindRoom(room);
+    this.setStatus('Поиск комнаты…');
     this.joinTimer = window.setTimeout(() => {
       if (!this.room || this.role !== 'guest' || this.active) return;
       this.joinTimer = 0;
@@ -3950,6 +3969,7 @@ class InputManager {
     this.shootHeld = false;
     this.aimHeld = false;
     this.jumpRequested = false;
+    this.crouchToggled = false;
     this.bound = false;
     this.bind();
   }
@@ -3975,7 +3995,8 @@ class InputManager {
   }
 
   get crouch() {
-    return this.keys.has('ControlLeft') || this.keys.has('KeyC');
+    if (this.game.settings.crouchMode === 'toggle') return this.crouchToggled;
+    return this.keys.has('ControlLeft') || this.keys.has('ControlRight') || this.keys.has('KeyC');
   }
 
   consumeJump() {
@@ -3989,6 +4010,7 @@ class InputManager {
     this.shootHeld = false;
     this.aimHeld = false;
     this.jumpRequested = false;
+    this.crouchToggled = false;
   }
 
   bind() {
@@ -4018,7 +4040,14 @@ class InputManager {
         return;
       }
       if (!event.repeat) {
-        if (event.code === 'Space' && game.playing) this.jumpRequested = true;
+        const crouchKey = event.code === 'ControlLeft' || event.code === 'ControlRight' || event.code === 'KeyC';
+        if (crouchKey && game.playing && game.settings.crouchMode === 'toggle') {
+          this.crouchToggled = !this.crouchToggled;
+        }
+        if (event.code === 'Space' && game.playing) {
+          this.jumpRequested = true;
+          if (game.settings.crouchMode === 'toggle') this.crouchToggled = false;
+        }
         if (event.code === 'KeyE' && game.playing) game.handleInteract();
         if (event.code === 'KeyR' && game.playing) game.handleCarReset();
         if (event.code === 'KeyM') game.toggleSound();
@@ -4262,7 +4291,12 @@ class Game {
   }
 
   loadSettings() {
-    const settings = { sens: 2.3, aspect: '16:9', crosshair: { ...DEFAULT_CROSSHAIR } };
+    const settings = {
+      sens: 2.3,
+      aspect: '16:9',
+      crosshair: { ...DEFAULT_CROSSHAIR },
+      crouchMode: DEFAULT_CROUCH_MODE,
+    };
     try {
       const savedSens = window.localStorage.getItem('game_sens');
       if (savedSens !== null) {
@@ -4275,6 +4309,10 @@ class Game {
       if (savedAspect === '4:3' || savedAspect === '16:9') settings.aspect = savedAspect;
       const savedCrosshair = window.localStorage.getItem('game_crosshair');
       if (savedCrosshair) settings.crosshair = sanitizeCrosshair(JSON.parse(savedCrosshair));
+      const savedCrouchMode = window.localStorage.getItem('game_crouch_mode');
+      if (savedCrouchMode === 'toggle' || savedCrouchMode === 'hold') {
+        settings.crouchMode = savedCrouchMode;
+      }
     } catch (error) {
       // localStorage may be unavailable on some file:// contexts
     }
@@ -4305,6 +4343,13 @@ class Game {
   applyLookToPlayer() {
     if (this.menuPlayer) this.menuPlayer.setLook(this.look);
     if (this.player) this.player.setLook(this.look);
+    // Asynchronously decoded photos (face / outfit) must also land on remote
+    // players in the lobby as soon as their texture finishes loading.
+    if (this.net) {
+      for (const remote of this.net.remotes.values()) {
+        if (remote && remote.rig && remote.look) applyFighterLook(remote.rig, remote.look);
+      }
+    }
   }
 
   getSavedSensitivity() {
@@ -4330,12 +4375,36 @@ class Game {
     return this.settings.sens;
   }
 
+  setCrouchMode(mode) {
+    this.settings.crouchMode = mode === 'toggle' ? 'toggle' : 'hold';
+    if (this.settings.crouchMode !== 'toggle' && this.input) {
+      this.input.crouchToggled = false;
+    }
+    this.syncCrouchModeUI();
+    try {
+      window.localStorage.setItem('game_crouch_mode', this.settings.crouchMode);
+    } catch (error) {
+      // ignore storage exceptions
+    }
+  }
+
+  syncCrouchModeUI() {
+    const mode = this.settings.crouchMode === 'toggle' ? 'toggle' : 'hold';
+    for (const button of this.crouchModeButtons || []) {
+      button.classList.toggle('is-active', button.dataset.crouchMode === mode);
+    }
+  }
+
   setupSettingsUI() {
     this.sensRange = document.querySelector('#sensRange');
     this.sensNumber = document.querySelector('#sensNumber');
     this.settingsStatus = document.querySelector('#settingsStatus');
     this.saveSettingsButton = document.querySelector('#saveSettings');
-    this.aspectButtons = Array.from(document.querySelectorAll('.aspect-button'));
+    this.aspectButtons = Array.from(document.querySelectorAll('.aspect-button[data-aspect]'));
+    this.crouchModeToggle = document.querySelector('#crouchModeToggle');
+    this.crouchModeButtons = this.crouchModeToggle
+      ? Array.from(this.crouchModeToggle.querySelectorAll('.aspect-button'))
+      : [];
     this.chLength = document.querySelector('#chLength');
     this.chThickness = document.querySelector('#chThickness');
     this.chGap = document.querySelector('#chGap');
@@ -4406,6 +4475,12 @@ class Game {
       });
     }
 
+    for (const button of this.crouchModeButtons) {
+      button.addEventListener('click', () => {
+        this.setCrouchMode(button.dataset.crouchMode);
+      });
+    }
+
     if (this.saveSettingsButton) {
       this.saveSettingsButton.addEventListener('click', () => {
         normalizeNumber();
@@ -4414,6 +4489,7 @@ class Game {
           window.localStorage.setItem('game_sens', String(this.settings.sens));
           window.localStorage.setItem('game_aspect', this.settings.aspect);
           window.localStorage.setItem('game_crosshair', JSON.stringify(this.settings.crosshair));
+          window.localStorage.setItem('game_crouch_mode', this.settings.crouchMode);
         } catch (error) {
           // ignore storage exceptions
         }
@@ -4468,6 +4544,7 @@ class Game {
     if (this.settingsStatus) this.settingsStatus.classList.remove('show');
     this.updateAspectButtons();
     this.syncCrosshairUI();
+    this.syncCrouchModeUI();
   }
 
   updateAspectButtons() {
@@ -4516,6 +4593,9 @@ class Game {
     this.ui.setOnlineMode(false);
     document.body.classList.add('in-main-menu');
     this.setupMenuUI();
+    this.ui.onOverlayOpen = (mode) => {
+      if (mode === 'pause') this.syncPauseLobby();
+    };
 
     document.querySelector('#playButton').addEventListener('click', () => {
       this.audio.init();
@@ -4527,6 +4607,26 @@ class Game {
     });
     document.querySelector('#pauseSettingsButton').addEventListener('click', () => this.openSettings());
     document.querySelector('#leaveToMenuButton').addEventListener('click', () => this.leaveToMenu());
+    const pauseCopyLink = document.querySelector('#pauseCopyLink');
+    if (pauseCopyLink) {
+      pauseCopyLink.addEventListener('click', () => {
+        const code = this.net && this.net.roomCode;
+        if (!code) return;
+        this.copyWithFeedback(
+          `${location.origin}${location.pathname}?room=${encodeURIComponent(code)}`,
+          pauseCopyLink,
+          'Ссылка приглашения скопирована',
+        );
+      });
+    }
+    const pauseCopyCode = document.querySelector('#pauseCopyCode');
+    if (pauseCopyCode) {
+      pauseCopyCode.addEventListener('click', () => {
+        const code = this.net && this.net.roomCode;
+        if (!code) return;
+        this.copyWithFeedback(code, pauseCopyCode, 'Код комнаты скопирован');
+      });
+    }
 
     document.addEventListener('pointerlockchange', () => {
       const locked = document.pointerLockElement === this.canvas;
@@ -4845,6 +4945,36 @@ class Game {
     if (this.roomCodeInput) this.roomCodeInput.value = invite;
     this.audio.init();
     this.net.joinRoom(invite);
+  }
+
+  syncPauseLobby() {
+    const panel = document.querySelector('#pauseLobby');
+    if (!panel) return;
+    const code = this.net && this.net.active ? this.net.roomCode : '';
+    panel.classList.toggle('hidden', !code);
+    if (!code) return;
+    const codeView = document.querySelector('#pauseRoomCode');
+    if (codeView) codeView.textContent = code;
+    const roleView = document.querySelector('#pauseLobbyRole');
+    if (roleView) roleView.textContent = this.net.role === 'host' ? 'хост' : 'гость';
+  }
+
+  copyWithFeedback(text, button, message = 'Скопировано!') {
+    const done = () => {
+      this.ui.showToast(message, 1500);
+      if (!button) return;
+      if (!button.dataset.label) button.dataset.label = button.textContent;
+      button.textContent = 'Скопировано!';
+      clearTimeout(button._copyResetTimer);
+      button._copyResetTimer = window.setTimeout(() => {
+        if (button.dataset.label) button.textContent = button.dataset.label;
+      }, 1500);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done).catch(() => this.fallbackCopy(text, done));
+    } else {
+      this.fallbackCopy(text, done);
+    }
   }
 
   fallbackCopy(text, done) {
@@ -5268,6 +5398,7 @@ class Game {
       window.localStorage.setItem('game_sens', String(this.settings.sens));
       window.localStorage.setItem('game_aspect', this.settings.aspect);
       window.localStorage.setItem('game_crosshair', JSON.stringify(this.settings.crosshair));
+      window.localStorage.setItem('game_crouch_mode', this.settings.crouchMode);
     } catch (error) {
       // ignore storage exceptions
     }
